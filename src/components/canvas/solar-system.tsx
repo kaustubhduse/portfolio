@@ -73,10 +73,53 @@ const PLANETS: PlanetSpec[] = [
 
 const PLANET_ICONS = PLANETS.map((p) => p.icon);
 
-/** Phones show the inner system only; ten rings on a 390px screen is mush. */
-const MOBILE_PLANETS = 8;
-/** Outermost mobile orbit plus room for that planet's body and halo. */
-const MOBILE_OUTER = PLANETS[MOBILE_PLANETS - 1].radius + 0.95;
+/**
+ * Phones get their own system, not a slice of the desktop one.
+ *
+ * Work the sizing through and the camera drops out of it: the scale is
+ * chosen so the outer orbit fits the visible half-width, and visible width
+ * is itself a function of the viewport, so a planet's size on screen reduces
+ * to
+ *
+ *     diameter = (body / outer radius) * viewport width * 0.95
+ *
+ * Band height and camera distance cancel. Showing eight of the desktop
+ * orbits therefore capped bodies at ~16px however the band was arranged -
+ * dots, with unreadable logos. Fewer orbits, spaced evenly and with
+ * deliberately oversized bodies, gets to ~25px: planets you can actually
+ * identify, which is the entire point of putting logos on them.
+ */
+const MOBILE_NAMES = ["TypeScript", "Node.js", "Redis", "Docker", "AWS"];
+const MOBILE_INNER = 3.0;
+const MOBILE_STEP = 1.8;
+/** Real planets are specks beside their orbits; a readable graphic is not. */
+const MOBILE_BODY = 1.7;
+
+const MOBILE_PLANETS: PlanetSpec[] = MOBILE_NAMES.map((name, i) => {
+  const base = PLANETS.find((planet) => planet.name === name);
+  if (!base) throw new Error(`Unknown planet in MOBILE_NAMES: ${name}`);
+
+  return {
+    ...base,
+    radius: MOBILE_INNER + i * MOBILE_STEP,
+    size: base.size * MOBILE_BODY,
+    // A ring at this body scale reads as a sixth planet and eats the width
+    // budget every other body is competing for.
+    ring: false,
+  };
+});
+
+const MOBILE_OUTER =
+  MOBILE_PLANETS[MOBILE_PLANETS.length - 1].radius +
+  MOBILE_PLANETS[MOBILE_PLANETS.length - 1].size +
+  0.35;
+
+/**
+ * A steeper tilt on phones. At the desktop 0.3 the orbits collapse into a
+ * near-flat line that leaves the band looking empty; opening it up uses the
+ * vertical space without costing any width.
+ */
+const MOBILE_TILT = 0.52;
 
 /* -------------------------------------------------------------------------- */
 /*  Entrance choreography                                                      */
@@ -491,7 +534,6 @@ type PlanetProps = {
   spec: PlanetSpec;
   texture: THREE.Texture;
   glowTexture: THREE.Texture;
-  simple: boolean;
   drag: React.RefObject<DragState>;
   index: number;
   reduced: boolean;
@@ -502,7 +544,6 @@ const Planet = ({
   spec,
   texture,
   glowTexture,
-  simple,
   drag,
   index,
   reduced,
@@ -612,9 +653,9 @@ const Planet = ({
         </mesh>
       )}
 
-      {!simple && (
-        <Glow texture={glowTexture} color={spec.color} scale={spec.size * 5.5} opacity={0.3} />
-      )}
+      {/* Five sprites is cheap, and the halo is what separates a planet from
+          the orbit line behind it at phone sizes. */}
+      <Glow texture={glowTexture} color={spec.color} scale={spec.size * 5.5} opacity={0.3} />
     </group>
   );
 };
@@ -828,6 +869,10 @@ const SolarSystem = ({
   const age = useAge();
   const glowTexture = useGlowTexture();
   const textures = useTexture(PLANET_ICONS);
+  const iconIndex = useMemo(
+    () => new Map(PLANETS.map((planet, i) => [planet.icon, i])),
+    [],
+  );
   const rootRef = useRef<THREE.Group>(null);
   const lean = useRef({ x: 0, y: 0 });
   const pointer = useWindowPointer();
@@ -843,7 +888,7 @@ const SolarSystem = ({
     });
   }, [textures]);
 
-  const planets = compact ? PLANETS.slice(0, MOBILE_PLANETS) : PLANETS;
+  const planets = compact ? MOBILE_PLANETS : PLANETS;
 
   /**
    * On a phone the canvas no longer spans the whole hero - it owns the band
@@ -923,9 +968,8 @@ const SolarSystem = ({
           <Planet
             key={spec.name}
             spec={spec}
-            texture={textures[i]}
+            texture={textures[iconIndex.get(spec.icon) ?? i]}
             glowTexture={glowTexture}
-            simple={simple}
             drag={drag}
             index={i}
             reduced={reduced}
@@ -970,7 +1014,7 @@ const SolarSystemCanvas = () => {
   }, []);
 
   const drag = useRef<DragState>({
-    rotX: TILT,
+    rotX: window.matchMedia("(max-width: 767px)").matches ? MOBILE_TILT : TILT,
     rotY: 0,
     velX: 0,
     velY: 0,
