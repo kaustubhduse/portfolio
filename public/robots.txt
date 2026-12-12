@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://kaustubhduse.netlify.app/sitemap.xml
+Sitemap: https://portfolio-unbq.vercel.app/sitemap.xml

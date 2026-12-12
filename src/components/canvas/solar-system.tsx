@@ -73,6 +73,11 @@ const PLANETS: PlanetSpec[] = [
 
 const PLANET_ICONS = PLANETS.map((p) => p.icon);
 
+/** Phones show the inner system only; ten rings on a 390px screen is mush. */
+const MOBILE_PLANETS = 8;
+/** Outermost mobile orbit plus room for that planet's body and halo. */
+const MOBILE_OUTER = PLANETS[MOBILE_PLANETS - 1].radius + 0.95;
+
 /* -------------------------------------------------------------------------- */
 /*  Entrance choreography                                                      */
 /* -------------------------------------------------------------------------- */
@@ -393,7 +398,12 @@ const Sun = ({
     <group ref={groupRef} scale={0}>
       <mesh ref={bodyRef}>
         <icosahedronGeometry args={[1.3, simple ? 4 : 6]} />
-        {simple ? (
+        {/* Phones used to get the flat lilac disc too, which read as a
+            placeholder. The shader is per-pixel and the sun covers a small
+            patch of a phone screen, so it is cheap there; the flat material
+            is now only for reduced motion, where the canvas is on
+            frameloop="demand" and an animated surface would never tick. */}
+        {reduced ? (
           <meshBasicMaterial color="#8b5cf6" />
         ) : (
           <shaderMaterial
@@ -801,18 +811,27 @@ const useWindowPointer = () => {
 
 type SolarSystemProps = {
   simple: boolean;
+  /** Phone layout: the canvas owns only the lower band of the hero. */
+  compact: boolean;
   reduced: boolean;
   drag: React.RefObject<DragState>;
   onHover: (spec: PlanetSpec, entering: boolean) => void;
 };
 
-const SolarSystem = ({ simple, reduced, drag, onHover }: SolarSystemProps) => {
+const SolarSystem = ({
+  simple,
+  compact,
+  reduced,
+  drag,
+  onHover,
+}: SolarSystemProps) => {
   const age = useAge();
   const glowTexture = useGlowTexture();
   const textures = useTexture(PLANET_ICONS);
   const rootRef = useRef<THREE.Group>(null);
   const lean = useRef({ x: 0, y: 0 });
   const pointer = useWindowPointer();
+  const viewport = useThree((state) => state.viewport);
 
   useEffect(() => () => glowTexture.dispose(), [glowTexture]);
 
@@ -824,7 +843,30 @@ const SolarSystem = ({ simple, reduced, drag, onHover }: SolarSystemProps) => {
     });
   }, [textures]);
 
-  const planets = simple ? PLANETS.slice(0, 6) : PLANETS;
+  const planets = compact ? PLANETS.slice(0, MOBILE_PLANETS) : PLANETS;
+
+  /**
+   * On a phone the canvas no longer spans the whole hero - it owns the band
+   * below the copy (see SolarSystemCanvas). That matters for more than
+   * overlap: fov is vertical, so the visible world height is fixed at ~12.9
+   * whatever the element's pixel height, and the visible WIDTH is that times
+   * the aspect ratio. Full-bleed on a 390x844 phone meant aspect 0.46 and
+   * only ~2.9 world units either side of centre, which the old fixed 0.47
+   * scale overran before the outer planet's body and halo were even counted.
+   *
+   * Giving the canvas a short, wide band turns that aspect into roughly 1.1,
+   * so the system both fits and gets to be considerably larger. The scale is
+   * measured from the viewport rather than hard-coded, so it holds from a
+   * 360px phone to a tablet.
+   */
+  const layout = useMemo(() => {
+    if (!compact) return { position: SYSTEM_POS, scale: 1 };
+
+    return {
+      position: [0, 0, 0] as [number, number, number],
+      scale: Math.min(0.85, (viewport.width / 2) * 0.95 / MOBILE_OUTER),
+    };
+  }, [compact, viewport.width]);
 
   useFrame((_state, delta) => {
     if (!rootRef.current) return;
@@ -863,10 +905,7 @@ const SolarSystem = ({ simple, reduced, drag, onHover }: SolarSystemProps) => {
   });
 
   return (
-    <group
-      position={simple ? [0, -1.2, 0] : SYSTEM_POS}
-      scale={simple ? 0.47 : 1}
-    >
+    <group position={layout.position} scale={layout.scale}>
       <group ref={rootRef}>
         <Sun glowTexture={glowTexture} simple={simple} reduced={reduced} />
 
@@ -1051,7 +1090,9 @@ const SolarSystemCanvas = () => {
 
   return (
     <div
-      className="hero-mesh-canvas absolute inset-0 z-0"
+      // Phones: sit below the copy rather than behind it. Also widens the
+      // canvas's aspect ratio, which is what lets the system be drawn large.
+      className="hero-mesh-canvas absolute inset-x-0 bottom-0 top-[57%] z-0 md:top-0"
       ref={ref}
       onPointerDown={onPointerDown}
       style={{
@@ -1093,6 +1134,7 @@ const SolarSystemCanvas = () => {
             <hemisphereLight intensity={0.3} groundColor="#05030f" />
             <SolarSystem
               simple={simple}
+              compact={isMobile}
               reduced={reducedMotion}
               drag={drag}
               onHover={handleHover}

@@ -78,7 +78,7 @@ export const Experience = () => {
         </motion.p>
 
         {/* Experience Card */}
-        <div className="empty-20 flex flex-col">
+        <div className="mt-10 flex flex-col sm:mt-20">
           <VerticalTimeline>
             {EXPERIENCES.map((experience, i) => (
               <ExperienceCard key={i} experience={experience} />

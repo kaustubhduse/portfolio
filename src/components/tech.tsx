@@ -14,7 +14,6 @@ import * as THREE from "three";
 import { TECH_GROUPS } from "../constants";
 import { SectionWrapper } from "../hoc";
 import { useInView } from "../hooks/use-in-view";
-import { useLimitedWebGL } from "../hooks/use-limited-webgl";
 import { styles } from "../styles";
 import {
   fadeIn,
@@ -33,27 +32,39 @@ import {
  * page at six contexts and gives each group one draw loop instead of six.
  */
 
-/** Width of one grid cell, in CSS pixels. */
-const CELL_PX = 132;
+/**
+ * Cell width is measured, not fixed.
+ *
+ * It used to be a hard 132px with a floor of three columns, which needs
+ * 396px - more than a 390px phone has once the section's padding is taken
+ * out, so the outer balls were clipped and the caption row overflowed. The
+ * grid now picks a column count from the container and then shrinks the cell
+ * to fit it exactly.
+ */
+const MAX_CELL_PX = 132;
+const MIN_COLS = 3;
+const MAX_COLS = 8;
+
 /** Extra height per row, reserved for the name under the ball. */
 const LABEL_PX = 34;
-/** Full row height: ball cell plus its caption. */
-const ROW_PX = CELL_PX + LABEL_PX;
-
 /** Width of one grid cell, in world units. Fixes the camera zoom. */
 const CELL_WORLD = 2;
-/** Row pitch in world units, so taller rows still line up with the DOM. */
-const ROW_WORLD = (CELL_WORLD * ROW_PX) / CELL_PX;
 const BALL_RADIUS = 0.72;
+
+const rowPx = (cell: number) => cell + LABEL_PX;
+/** Row pitch in world units, so taller rows still line up with the DOM. */
+const rowWorld = (cell: number) => (CELL_WORLD * rowPx(cell)) / cell;
+const zoomFor = (cell: number) => cell / CELL_WORLD;
 
 /**
  * Distance from a cell's vertical centre down to the top of its caption.
  *
- * The ball is BALL_RADIUS * zoom = ~47px at rest, ~56px hovered, and floats
- * +/- 6px, so its lowest edge sits at ~62px. Anything smaller here and a
- * hovered ball would clip its own name.
+ * At zoom = cell/2 the ball's radius is 0.36 * cell, 0.425 * cell when
+ * hovered, and it floats a further 0.045 * cell - so its lowest edge reaches
+ * 0.47 * cell. Anything tighter than that and a hovered ball clips its own
+ * name, at every cell size rather than just the one this was tuned at.
  */
-const LABEL_OFFSET_PX = 64;
+const labelOffset = (cell: number) => cell * 0.485;
 
 const BALL_CREAM = "#f3ead8";
 
@@ -199,10 +210,12 @@ const Ball = ({ texture, position, phase, delay, reduced }: BallProps) => {
 const GroupScene = ({
   items,
   cols,
+  cell,
   reduced,
 }: {
   items: readonly Tech[];
   cols: number;
+  cell: number;
   reduced: boolean;
 }) => {
   const textures = useTexture(items.map((t) => t.icon));
@@ -218,9 +231,9 @@ const GroupScene = ({
 
   // Orthographic zoom is fixed by the cell size, so world and CSS grids match.
   useLayoutEffect(() => {
-    camera.zoom = CELL_PX / CELL_WORLD;
+    camera.zoom = zoomFor(cell);
     camera.updateProjectionMatrix();
-  }, [camera, cols]);
+  }, [camera, cols, cell]);
 
   const rows = Math.ceil(items.length / cols);
 
@@ -238,7 +251,7 @@ const GroupScene = ({
           name: tech.name,
           position: [
             (col - (inRow - 1) / 2) * CELL_WORLD,
-            ((rows - 1) / 2 - row) * ROW_WORLD,
+            ((rows - 1) / 2 - row) * rowWorld(cell),
             0,
           ] as [number, number, number],
           phase: i * 1.21,
@@ -246,7 +259,7 @@ const GroupScene = ({
           delay: i * 0.07,
         };
       }),
-    [items, cols, rows],
+    [items, cols, cell, rows],
   );
 
   return (
@@ -279,7 +292,15 @@ const GroupScene = ({
  * screen readers, and no font atlas to load. The overlay reuses the grid's
  * own geometry so a caption always lands under its ball.
  */
-const GroupLabels = ({ items, cols }: { items: readonly Tech[]; cols: number }) => (
+const GroupLabels = ({
+  items,
+  cols,
+  cell,
+}: {
+  items: readonly Tech[];
+  cols: number;
+  cell: number;
+}) => (
   <motion.div
     className="pointer-events-none absolute inset-0"
     variants={staggerContainer(0.07, 0.12)}
@@ -291,18 +312,18 @@ const GroupLabels = ({ items, cols }: { items: readonly Tech[]; cols: number }) 
       <div
         key={`row-${r}`}
         className="flex justify-center"
-        style={{ height: ROW_PX }}
+        style={{ height: rowPx(cell) }}
       >
         {row.map((tech) => (
           <div
             key={tech.name}
             className="relative"
-            style={{ width: CELL_PX, height: ROW_PX }}
+            style={{ width: cell, height: rowPx(cell) }}
           >
             <motion.span
               variants={revealUp(0, 8)}
               className="absolute inset-x-0 text-center text-[12px] font-medium leading-4 tracking-wide text-secondary"
-              style={{ top: ROW_PX / 2 + LABEL_OFFSET_PX }}
+              style={{ top: rowPx(cell) / 2 + labelOffset(cell) }}
             >
               {tech.name}
             </motion.span>
@@ -319,10 +340,21 @@ const GroupLabels = ({ items, cols }: { items: readonly Tech[]; cols: number }) 
 
 const BallGrid = ({ items }: { items: readonly Tech[] }) => {
   const { ref, isInView } = useInView();
-  const limitedWebGL = useLimitedWebGL();
   const reduced = useReducedMotion() ?? false;
+
+  /**
+   * Phones get the real spheres too.
+   *
+   * This used to fall back to CSS circles on any coarse-pointer device, as
+   * insurance against the ~8 WebGL context limit on mobile. That ceiling was
+   * a concern when every technology had its own canvas; at one canvas per
+   * group the whole page peaks at four or five contexts, and the balls were
+   * the thing worth seeing. The flat version is kept for reduced motion,
+   * where spinning geometry is the wrong answer regardless of device.
+   */
+  const flat = reduced;
   const containerRef = useRef<HTMLDivElement>(null);
-  const [cols, setCols] = useState(6);
+  const [grid, setGrid] = useState({ cols: 6, cell: MAX_CELL_PX });
 
   // Pick a column count from the real container width.
   useEffect(() => {
@@ -331,8 +363,18 @@ const BallGrid = ({ items }: { items: readonly Tech[] }) => {
 
     const update = () => {
       const width = el.clientWidth || window.innerWidth;
-      const next = Math.max(3, Math.min(8, Math.floor(width / CELL_PX)));
-      setCols((prev) => (prev === next ? prev : next));
+
+      // Round, not floor: at 2.6 cells' worth of width, three slightly
+      // narrower columns read better than two wide ones beside a gap.
+      const cols = Math.max(
+        MIN_COLS,
+        Math.min(MAX_COLS, Math.round(width / MAX_CELL_PX)),
+      );
+      const cell = Math.min(MAX_CELL_PX, Math.floor(width / cols));
+
+      setGrid((prev) =>
+        prev.cols === cols && prev.cell === cell ? prev : { cols, cell },
+      );
     };
 
     update();
@@ -342,25 +384,26 @@ const BallGrid = ({ items }: { items: readonly Tech[] }) => {
     return () => observer.disconnect();
   }, []);
 
+  const { cols, cell } = grid;
   const rows = Math.ceil(items.length / cols);
 
   /**
    * Both branches render through the same two wrappers on purpose.
    *
-   * useInView observes ref.current once, on mount. useLimitedWebGL starts
-   * true, so an early return for the flat fallback would leave ref unattached
-   * at that moment - the observer would never be created, and when the hook
-   * flipped to false the canvas branch would mount with isInView stuck at
-   * false. The result is reserved height and captions with no balls in it.
+   * useInView observes ref.current once, on mount. An early return for the
+   * flat branch would leave ref unattached at that moment, the observer would
+   * never be created, and a later switch to the canvas branch would mount
+   * with isInView stuck at false - reserved height and captions with no balls
+   * in it. Keep the observed element mounted either way.
    */
   return (
     <div ref={containerRef}>
       <div
         ref={ref}
         className="relative w-full"
-        style={limitedWebGL ? undefined : { height: rows * ROW_PX }}
+        style={flat ? undefined : { height: rows * rowPx(cell) }}
       >
-        {limitedWebGL ? (
+        {flat ? (
           <motion.div
             variants={staggerContainer(0.06, 0.1)}
             initial="hidden"
@@ -379,9 +422,9 @@ const BallGrid = ({ items }: { items: readonly Tech[] }) => {
             {isInView && (
               <Canvas
                 orthographic
-                camera={{ position: [0, 0, 10], zoom: CELL_PX / CELL_WORLD }}
-                dpr={[1, 2]}
-                gl={{ alpha: true, antialias: true }}
+                camera={{ position: [0, 0, 10], zoom: zoomFor(cell) }}
+                dpr={[1, 1.75]}
+                gl={{ alpha: true, antialias: true, powerPreference: "high-performance" }}
                 onCreated={({ gl }) => gl.setClearColor(0x000000, 0)}
                 style={{
                   position: "absolute",
@@ -390,13 +433,18 @@ const BallGrid = ({ items }: { items: readonly Tech[] }) => {
                 }}
               >
                 <Suspense fallback={null}>
-                  <GroupScene items={items} cols={cols} reduced={reduced} />
+                  <GroupScene
+                    items={items}
+                    cols={cols}
+                    cell={cell}
+                    reduced={reduced}
+                  />
                 </Suspense>
                 <Preload all />
               </Canvas>
             )}
 
-            <GroupLabels items={items} cols={cols} />
+            <GroupLabels items={items} cols={cols} cell={cell} />
           </>
         )}
       </div>

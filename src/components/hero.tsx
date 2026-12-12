@@ -69,12 +69,12 @@ export const Hero = () => {
 
           <motion.div
             variants={revealUp()}
-            className="mt-8 flex flex-wrap items-center gap-4"
+            className="mt-6 flex flex-wrap items-center gap-3 sm:mt-8 sm:gap-4"
           >
             <ResumeButton />
             <a
               href="#contact"
-              className="inline-flex items-center gap-2 rounded-xl border border-secondary/30 px-5 py-3 text-[15px] font-medium text-secondary transition-colors duration-200 hover:border-[#915eff]/60 hover:text-white"
+              className="inline-flex items-center gap-2 rounded-xl border border-secondary/30 px-4 py-2.5 text-[14px] font-medium text-secondary transition-colors duration-200 hover:border-[#915eff]/60 hover:text-white sm:px-5 sm:py-3 sm:text-[15px]"
             >
               Get in touch
             </a>

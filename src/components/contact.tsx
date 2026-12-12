@@ -278,9 +278,19 @@ export const Contact = () => {
           )}
         </motion.div>
 
+        {/*
+          The globe is a 2.9 MB glTF (1.6 MB of geometry plus two ~650 KB
+          textures). On a phone that is a long wait for decoration sitting
+          above the form, which is the thing people came here to use - so it
+          is desktop only, and the form gets the full width instead.
+
+          display:none is doing real work here: the canvas only mounts when
+          its wrapper intersects, and a hidden element never does, so the
+          model is not fetched on mobile at all.
+        */}
         <motion.div
           variants={slideIn("right", "tween", 0.2, 1)}
-          className="xl:flex-1 xl:h-auto md:h-137.5 h-87.5"
+          className="hidden md:block md:h-137.5 xl:h-auto xl:flex-1"
         >
           <EarthCanvas />
         </motion.div>

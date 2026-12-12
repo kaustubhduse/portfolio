@@ -20,6 +20,7 @@ const ServiceCard = ({ index, title, icon }: ServiceCardProps) => {
         max: 45,
         scale: 1,
         speed: 450,
+        gyroscope: false,
       }}
       className="w-full"
     >
@@ -29,7 +30,7 @@ const ServiceCard = ({ index, title, icon }: ServiceCardProps) => {
         variants={fadeIn("right", "spring", Math.min(index * 0.15, 0.75), 0.75)}
         className="group w-full green-pink-gradient p-[1px] rounded-[20px] shadow-card"
       >
-        <div className="relative isolate overflow-hidden bg-tertiary rounded-[20px] py-5 px-8 min-h-[280px] flex justify-evenly items-center flex-col">
+        <div className="relative isolate flex min-h-[142px] flex-col items-center justify-center gap-3 overflow-hidden rounded-[20px] bg-tertiary px-3 py-5 sm:min-h-[220px] sm:gap-5 sm:px-6 lg:min-h-[280px] lg:justify-evenly lg:gap-0 lg:px-8">
           {/* Purple bloom, lit on hover. -z-10 keeps it under the icon and
               label; pointer-events-none keeps it out of the hover test. */}
           <span
@@ -43,9 +44,9 @@ const ServiceCard = ({ index, title, icon }: ServiceCardProps) => {
           <img
             src={icon}
             alt=""
-            className="w-16 h-16 object-contain transition-transform duration-300 group-hover:scale-110"
+            className="h-11 w-11 object-contain transition-transform duration-300 group-hover:scale-110 sm:h-14 sm:w-14 lg:h-16 lg:w-16"
           />
-          <h3 className="text-white text-[20px] font-bold text-center">
+          <h3 className="text-center text-[13px] font-bold leading-tight text-white sm:text-[17px] lg:text-[20px]">
             {title}
           </h3>
         </div>
@@ -68,7 +69,7 @@ export const About = () => {
         {/* Body */}
         <motion.p
           variants={fadeIn(undefined, undefined, 0.1, 1)}
-          className="empty-4 text-secondary text-[17px] max-w-3xl leading-[30px]"
+          className="mt-4 max-w-3xl text-[15px] leading-[26px] text-secondary sm:text-[17px] sm:leading-[30px]"
         >
           I'm a Backend Developer at Wiingy with 1+ years of industry
           experience, and a Computer Science degree from IIIT Vadodara. I work
@@ -86,7 +87,7 @@ export const About = () => {
         </motion.p>
 
         {/* Service Card */}
-        <div className="mt-20 grid grid-cols-1 gap-10 xs:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-10 grid grid-cols-2 gap-4 sm:mt-14 sm:gap-6 lg:mt-20 lg:grid-cols-3 lg:gap-10">
           {SERVICES.map((service, i) => (
             <ServiceCard key={service.title} index={i} {...service} />
           ))}

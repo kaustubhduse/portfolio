@@ -38,12 +38,15 @@ export const ResumeButton = ({
     className={cn(
       "group inline-flex items-center gap-2 rounded-xl font-medium transition-all duration-200 outline-hidden focus-visible:ring-2 focus-visible:ring-[#915eff] focus-visible:ring-offset-2 focus-visible:ring-offset-primary",
       variant === "solid"
-        ? "bg-[#915eff] text-white px-6 py-3 text-[15px] shadow-lg shadow-[#915eff]/25 hover:bg-[#a078ff] hover:shadow-[#915eff]/40 hover:-translate-y-0.5 active:translate-y-0"
+        ? "bg-[#915eff] text-white px-5 py-2.5 text-[14px] sm:px-6 sm:py-3 sm:text-[15px] shadow-lg shadow-[#915eff]/25 hover:bg-[#a078ff] hover:shadow-[#915eff]/40 hover:-translate-y-0.5 active:translate-y-0"
         : "border border-secondary/30 text-secondary px-4 py-2 text-[14px] hover:border-[#915eff]/60 hover:text-white",
       className,
     )}
   >
-    <DownloadIcon className="w-4 h-4 transition-transform duration-200 group-hover:translate-y-0.5" />
-    Download Resume
+    <DownloadIcon className="w-4 h-4 shrink-0 transition-transform duration-200 group-hover:translate-y-0.5" />
+    {/* "Download Resume" plus "Get in touch" overflow a 375px row and wrap to
+        two lines, which pushed the hero copy down into the canvas band. */}
+    <span className="xs:hidden">Resume</span>
+    <span className="hidden xs:inline">Download Resume</span>
   </a>
 );
