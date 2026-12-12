@@ -74,6 +74,55 @@ const PLANETS: PlanetSpec[] = [
 const PLANET_ICONS = PLANETS.map((p) => p.icon);
 
 /* -------------------------------------------------------------------------- */
+/*  Entrance choreography                                                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The system builds itself: the star ignites, the orbits sweep outward from
+ * it, then the planets emerge from the centre and settle onto their rings.
+ *
+ * Every stage is driven off each component's own age rather than the shared
+ * clock, because the clock is already running by the time this canvas mounts
+ * - a clock-based entrance would be long finished before it was ever drawn.
+ */
+const ENTRANCE = {
+  sun: { delay: 0, span: 0.9 },
+  orbit: { delay: 0.3, step: 0.055, span: 0.65 },
+  planet: { delay: 0.5, step: 0.085, span: 0.85 },
+  belt: { delay: 1.15, span: 0.9 },
+  comet: { delay: 1.5, span: 0.9 },
+  settle: { delay: 0, span: 1.8 },
+};
+
+/** Overshoot and settle, so a body lands rather than merely growing. */
+const easeOutBack = (x: number) => {
+  const c = 1.70158;
+  return 1 + (c + 1) * Math.pow(x - 1, 3) + c * Math.pow(x - 1, 2);
+};
+
+const easeOutCubic = (x: number) => 1 - Math.pow(1 - x, 3);
+
+/** 0 before `delay`, 1 after `delay + span`, linear in between. */
+const stage = (age: number, delay: number, span: number) =>
+  Math.min(1, Math.max(0, (age - delay) / span));
+
+/**
+ * Seconds since this component's first frame.
+ *
+ * Call it before the component's own useFrame: same-priority callbacks run in
+ * subscription order, so this keeps the age fresh rather than a frame stale.
+ */
+const useAge = () => {
+  const age = useRef(0);
+
+  useFrame((_state, delta) => {
+    age.current += Math.min(delta, 0.1);
+  });
+
+  return age;
+};
+
+/* -------------------------------------------------------------------------- */
 /*  Shared glow sprite                                                         */
 /* -------------------------------------------------------------------------- */
 
@@ -297,9 +346,20 @@ const Corona = ({ color, scale }: { color: string; scale: number }) => {
 /*  Sun                                                                        */
 /* -------------------------------------------------------------------------- */
 
-const Sun = ({ glowTexture, simple }: { glowTexture: THREE.Texture; simple: boolean }) => {
+const Sun = ({
+  glowTexture,
+  simple,
+  reduced,
+}: {
+  glowTexture: THREE.Texture;
+  simple: boolean;
+  reduced: boolean;
+}) => {
   const bodyRef = useRef<THREE.Mesh>(null);
   const matRef = useRef<THREE.ShaderMaterial>(null);
+  const groupRef = useRef<THREE.Group>(null);
+  const lightRef = useRef<THREE.PointLight>(null);
+  const age = useAge();
 
   const uniforms = useMemo(
     () => ({
@@ -319,10 +379,18 @@ const Sun = ({ glowTexture, simple }: { glowTexture: THREE.Texture; simple: bool
       bodyRef.current.rotation.y = t * 0.06;
       bodyRef.current.scale.setScalar(1 + Math.sin(t * 1.4) * 0.018);
     }
+
+    const p = reduced ? 1 : stage(age.current, ENTRANCE.sun.delay, ENTRANCE.sun.span);
+    const grow = p <= 0 ? 0 : easeOutBack(p);
+
+    if (groupRef.current) groupRef.current.scale.setScalar(grow);
+    // Ramp the light with it, or the planets are lit by a star that has not
+    // appeared yet.
+    if (lightRef.current) lightRef.current.intensity = 2.4 * p;
   });
 
   return (
-    <group>
+    <group ref={groupRef} scale={0}>
       <mesh ref={bodyRef}>
         <icosahedronGeometry args={[1.3, simple ? 4 : 6]} />
         {simple ? (
@@ -343,7 +411,7 @@ const Sun = ({ glowTexture, simple }: { glowTexture: THREE.Texture; simple: bool
       <Glow texture={glowTexture} color={SUN_COLOR} scale={6.0} opacity={0.3} />
 
       {/* decay 0 keeps inner and outer planets lit on the same curve */}
-      <pointLight color="#fff2ff" intensity={2.4} decay={0} />
+      <pointLight ref={lightRef} color="#fff2ff" intensity={2.4} decay={0} />
     </group>
   );
 };
@@ -352,7 +420,36 @@ const Sun = ({ glowTexture, simple }: { glowTexture: THREE.Texture; simple: bool
 /*  Orbit path                                                                 */
 /* -------------------------------------------------------------------------- */
 
-const OrbitPath = ({ radius, color }: { radius: number; color: string }) => {
+const OrbitPath = ({
+  radius,
+  color,
+  index,
+  reduced,
+}: {
+  radius: number;
+  color: string;
+  index: number;
+  reduced: boolean;
+}) => {
+  const groupRef = useRef<THREE.Group>(null);
+  const age = useAge();
+
+  useFrame(() => {
+    if (!groupRef.current) return;
+
+    const p = reduced
+      ? 1
+      : stage(
+          age.current,
+          ENTRANCE.orbit.delay + index * ENTRANCE.orbit.step,
+          ENTRANCE.orbit.span,
+        );
+
+    // Scaling the ring reads as the orbit sweeping out from the star, which
+    // a plain opacity fade does not.
+    groupRef.current.scale.setScalar(easeOutCubic(p));
+  });
+
   const points = useMemo(() => {
     const segments = 160;
     return Array.from({ length: segments + 1 }, (_, i) => {
@@ -362,15 +459,17 @@ const OrbitPath = ({ radius, color }: { radius: number; color: string }) => {
   }, [radius]);
 
   return (
-    <Line
-      points={points}
-      color={color}
-      lineWidth={1}
-      transparent
-      opacity={0.17}
-      depthWrite={false}
-      blending={THREE.AdditiveBlending}
-    />
+    <group ref={groupRef} scale={0}>
+      <Line
+        points={points}
+        color={color}
+        lineWidth={1}
+        transparent
+        opacity={0.17}
+        depthWrite={false}
+        blending={THREE.AdditiveBlending}
+      />
+    </group>
   );
 };
 
@@ -384,6 +483,8 @@ type PlanetProps = {
   glowTexture: THREE.Texture;
   simple: boolean;
   drag: React.RefObject<DragState>;
+  index: number;
+  reduced: boolean;
   onHover: (spec: PlanetSpec, entering: boolean) => void;
 };
 
@@ -393,8 +494,11 @@ const Planet = ({
   glowTexture,
   simple,
   drag,
+  index,
+  reduced,
   onHover,
 }: PlanetProps) => {
+  const age = useAge();
   const orbitRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Mesh>(null);
   const { camera } = useThree();
@@ -426,16 +530,30 @@ const Planet = ({
 
     if (!frozen) angle.current += step * spec.speed;
 
+    const p = reduced
+      ? 1
+      : stage(
+          age.current,
+          ENTRANCE.planet.delay + index * ENTRANCE.planet.step,
+          ENTRANCE.planet.span,
+        );
+
     if (orbitRef.current) {
+      // Radius eases out from 0, so the planet rises out of the star and
+      // drifts onto its ring instead of popping into place on it.
+      const reach = spec.radius * easeOutCubic(p);
+
       orbitRef.current.position.set(
-        Math.cos(angle.current) * spec.radius,
+        Math.cos(angle.current) * reach,
         0,
-        Math.sin(angle.current) * spec.radius,
+        Math.sin(angle.current) * reach,
       );
 
       const target = frozen ? 1.2 : 1;
       scale.current += (target - scale.current) * Math.min(step * 10, 1);
-      orbitRef.current.scale.setScalar(scale.current);
+      orbitRef.current.scale.setScalar(
+        scale.current * (p <= 0 ? 0 : easeOutBack(p)),
+      );
     }
 
     // Keep the logo facing the viewer wherever the planet is in its orbit.
@@ -443,7 +561,7 @@ const Planet = ({
   });
 
   return (
-    <group ref={orbitRef}>
+    <group ref={orbitRef} scale={0}>
       <mesh
         ref={bodyRef}
         onPointerOver={(e) => {
@@ -495,9 +613,17 @@ const Planet = ({
 /*  Asteroid belt                                                              */
 /* -------------------------------------------------------------------------- */
 
-const AsteroidBelt = ({ count = 440 }: { count?: number }) => {
+const AsteroidBelt = ({
+  count = 440,
+  reduced,
+}: {
+  count?: number;
+  reduced: boolean;
+}) => {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const groupRef = useRef<THREE.Group>(null);
+  const scaleRef = useRef<THREE.Group>(null);
+  const age = useAge();
 
   useEffect(() => {
     const mesh = meshRef.current;
@@ -529,14 +655,23 @@ const AsteroidBelt = ({ count = 440 }: { count?: number }) => {
 
   useFrame(({ clock }) => {
     if (groupRef.current) groupRef.current.rotation.y = clock.getElapsedTime() * 0.045;
+
+    if (scaleRef.current) {
+      const p = reduced
+        ? 1
+        : stage(age.current, ENTRANCE.belt.delay, ENTRANCE.belt.span);
+      scaleRef.current.scale.setScalar(easeOutCubic(p));
+    }
   });
 
   return (
-    <group ref={groupRef}>
+    <group ref={scaleRef} scale={0}>
+      <group ref={groupRef}>
       <instancedMesh ref={meshRef} args={[undefined, undefined, count]}>
         <tetrahedronGeometry args={[1, 0]} />
         <meshStandardMaterial color="#8678ad" emissive="#3d3163" emissiveIntensity={0.25} roughness={0.95} flatShading />
-      </instancedMesh>
+        </instancedMesh>
+      </group>
     </group>
   );
 };
@@ -547,7 +682,15 @@ const AsteroidBelt = ({ count = 440 }: { count?: number }) => {
 
 const TAIL_LENGTH = 14;
 
-const Comet = ({ glowTexture }: { glowTexture: THREE.Texture }) => {
+const Comet = ({
+  glowTexture,
+  reduced,
+}: {
+  glowTexture: THREE.Texture;
+  reduced: boolean;
+}) => {
+  const scaleRef = useRef<THREE.Group>(null);
+  const age = useAge();
   const headRef = useRef<THREE.Group>(null);
   const tailRefs = useRef<(THREE.Sprite | null)[]>([]);
   const history = useRef<THREE.Vector3[]>(
@@ -570,6 +713,13 @@ const Comet = ({ glowTexture }: { glowTexture: THREE.Texture }) => {
     }
     history.current[0].set(x, 0, z);
 
+    if (scaleRef.current) {
+      const p = reduced
+        ? 1
+        : stage(age.current, ENTRANCE.comet.delay, ENTRANCE.comet.span);
+      scaleRef.current.scale.setScalar(easeOutCubic(p));
+    }
+
     tailRefs.current.forEach((sprite, i) => {
       if (!sprite) return;
       sprite.position.copy(history.current[i]);
@@ -580,7 +730,7 @@ const Comet = ({ glowTexture }: { glowTexture: THREE.Texture }) => {
   });
 
   return (
-    <group>
+    <group ref={scaleRef} scale={0}>
       <group ref={headRef}>
         <mesh>
           <sphereGeometry args={[0.075, 10, 10]} />
@@ -651,11 +801,13 @@ const useWindowPointer = () => {
 
 type SolarSystemProps = {
   simple: boolean;
+  reduced: boolean;
   drag: React.RefObject<DragState>;
   onHover: (spec: PlanetSpec, entering: boolean) => void;
 };
 
-const SolarSystem = ({ simple, drag, onHover }: SolarSystemProps) => {
+const SolarSystem = ({ simple, reduced, drag, onHover }: SolarSystemProps) => {
+  const age = useAge();
   const glowTexture = useGlowTexture();
   const textures = useTexture(PLANET_ICONS);
   const rootRef = useRef<THREE.Group>(null);
@@ -699,7 +851,14 @@ const SolarSystem = ({ simple, drag, onHover }: SolarSystemProps) => {
     lean.current.x += (leanTargetX - lean.current.x) * ease;
     lean.current.y += (leanTargetY - lean.current.y) * ease;
 
-    rootRef.current.rotation.y = d.rotY + lean.current.x;
+    // A touch of extra spin at the start that unwinds as the system forms,
+    // so the whole thing settles instead of appearing already at rest.
+    const settle = reduced
+      ? 1
+      : stage(age.current, ENTRANCE.settle.delay, ENTRANCE.settle.span);
+    const windDown = (1 - easeOutCubic(settle)) * 0.7;
+
+    rootRef.current.rotation.y = d.rotY + lean.current.x + windDown;
     rootRef.current.rotation.x = d.rotX - lean.current.y;
   });
 
@@ -709,10 +868,16 @@ const SolarSystem = ({ simple, drag, onHover }: SolarSystemProps) => {
       scale={simple ? 0.47 : 1}
     >
       <group ref={rootRef}>
-        <Sun glowTexture={glowTexture} simple={simple} />
+        <Sun glowTexture={glowTexture} simple={simple} reduced={reduced} />
 
-        {planets.map((spec) => (
-          <OrbitPath key={`orbit-${spec.name}`} radius={spec.radius} color={spec.color} />
+        {planets.map((spec, i) => (
+          <OrbitPath
+            key={`orbit-${spec.name}`}
+            radius={spec.radius}
+            color={spec.color}
+            index={i}
+            reduced={reduced}
+          />
         ))}
 
         {planets.map((spec, i) => (
@@ -723,12 +888,14 @@ const SolarSystem = ({ simple, drag, onHover }: SolarSystemProps) => {
             glowTexture={glowTexture}
             simple={simple}
             drag={drag}
+            index={i}
+            reduced={reduced}
             onHover={onHover}
           />
         ))}
 
-        {!simple && <AsteroidBelt />}
-        {!simple && <Comet glowTexture={glowTexture} />}
+        {!simple && <AsteroidBelt reduced={reduced} />}
+        {!simple && <Comet glowTexture={glowTexture} reduced={reduced} />}
       </group>
     </group>
   );
@@ -924,7 +1091,12 @@ const SolarSystemCanvas = () => {
           <Suspense fallback={null}>
             <ambientLight intensity={0.5} />
             <hemisphereLight intensity={0.3} groundColor="#05030f" />
-            <SolarSystem simple={simple} drag={drag} onHover={handleHover} />
+            <SolarSystem
+              simple={simple}
+              reduced={reducedMotion}
+              drag={drag}
+              onHover={handleHover}
+            />
           </Suspense>
 
           <Preload all />
