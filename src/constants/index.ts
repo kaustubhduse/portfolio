@@ -5,6 +5,7 @@ import {
   aiService,
   backendService,
   cloudService,
+  databaseService,
   distributedService,
   frontendService,
   amazonwebservices,
@@ -25,11 +26,6 @@ import {
   socketio,
   typescript,
   wiingy,
-  loanengine,
-  medreport,
-  sapgraph,
-  sportsync,
-  voicetutor,
   linkedin,
   github,
 } from "../assets";
@@ -68,6 +64,11 @@ export const NAV_LINKS = [
     link: null,
   },
   {
+    id: "linkedin",
+    title: "LinkedIn",
+    link: "https://www.linkedin.com/in/kaustubhduse",
+  },
+  {
     id: "github",
     title: "GitHub",
     link: "https://github.com/kaustubhduse",
@@ -93,80 +94,52 @@ export const SERVICES = [
     icon: aiService,
   },
   {
+    title: "Database & Caching",
+    icon: databaseService,
+  },
+  {
     title: "Frontend Development",
     icon: frontendService,
   },
 ] as const;
 
-// Technologies
-export const TECHNOLOGIES = [
+// Technologies, grouped so the stack reads as three decisions rather than
+// seventeen logos. Order inside a group runs most-used first.
+export const TECH_GROUPS = [
   {
-    name: "TypeScript",
-    icon: typescript,
+    title: "Languages & Frameworks",
+    blurb: "What I write services and interfaces in.",
+    items: [
+      { name: "TypeScript", icon: typescript },
+      { name: "JavaScript", icon: javascript },
+      { name: "Node.js", icon: nodejs },
+      { name: "Express", icon: express },
+      { name: "React", icon: reactjs },
+      { name: "Next.js", icon: nextjs },
+    ],
   },
   {
-    name: "JavaScript",
-    icon: javascript,
+    title: "Databases & Brokers",
+    blurb: "Where state lives and how work moves between services.",
+    items: [
+      { name: "PostgreSQL", icon: postgresql },
+      { name: "MySQL", icon: mysql },
+      { name: "MongoDB", icon: mongodb },
+      { name: "Redis", icon: redis },
+      { name: "RabbitMQ", icon: rabbitmq },
+      { name: "Socket.IO", icon: socketio },
+    ],
   },
   {
-    name: "Node JS",
-    icon: nodejs,
-  },
-  {
-    name: "Express JS",
-    icon: express,
-  },
-  {
-    name: "Next JS",
-    icon: nextjs,
-  },
-  {
-    name: "React JS",
-    icon: reactjs,
-  },
-  {
-    name: "MySQL",
-    icon: mysql,
-  },
-  {
-    name: "PostgreSQL",
-    icon: postgresql,
-  },
-  {
-    name: "MongoDB",
-    icon: mongodb,
-  },
-  {
-    name: "Redis",
-    icon: redis,
-  },
-  {
-    name: "RabbitMQ",
-    icon: rabbitmq,
-  },
-  {
-    name: "Socket.IO",
-    icon: socketio,
-  },
-  {
-    name: "Docker",
-    icon: docker,
-  },
-  {
-    name: "Kubernetes",
-    icon: kubernetes,
-  },
-  {
-    name: "AWS",
-    icon: amazonwebservices,
-  },
-  {
-    name: "Jenkins",
-    icon: jenkins,
-  },
-  {
-    name: "git",
-    icon: git,
+    title: "Cloud & DevOps",
+    blurb: "How it ships and stays up.",
+    items: [
+      { name: "AWS", icon: amazonwebservices },
+      { name: "Docker", icon: docker },
+      { name: "Kubernetes", icon: kubernetes },
+      { name: "Jenkins", icon: jenkins },
+      { name: "Git", icon: git },
+    ],
   },
 ] as const;
 
@@ -263,7 +236,9 @@ export const PROJECTS = [
         color: "orange-text-gradient",
       },
     ],
-    image: sportsync,
+    /** Nodes of the data-flow diagram drawn on the card. */
+    architecture: ["Client", "API Gateway", "Redis + Lua", "RabbitMQ", "Socket.IO"],
+    metrics: ["5 microservices", "Race-free bidding", "AWS EKS"],
     source_code_link: "https://github.com/kaustubhduse/SportSync",
     live_site_link: "https://sportsync-engineering.vercel.app",
   },
@@ -305,7 +280,9 @@ export const PROJECTS = [
         color: "pink-text-gradient",
       },
     ],
-    image: medreport,
+    /** Nodes of the data-flow diagram drawn on the card. */
+    architecture: ["PDF", "PyPDF2", "FAISS", "LangChain", "Answer"],
+    metrics: ["~92% extraction accuracy", "20-report test set"],
     source_code_link: "https://github.com/kaustubhduse/Medical-Report-Analyzer",
     live_site_link: null,
   },
@@ -339,7 +316,9 @@ export const PROJECTS = [
         color: "blue-text-gradient",
       },
     ],
-    image: sapgraph,
+    /** Nodes of the data-flow diagram drawn on the card. */
+    architecture: ["Question", "LLM", "Knowledge graph", "Traversal", "Answer"],
+    metrics: ["No hand-written SQL", "Plain-language queries"],
     source_code_link: "https://github.com/kaustubhduse/sap-o2c-graph-chat",
     live_site_link: "https://sap-o2c-graph-chat.vercel.app",
   },
@@ -377,7 +356,9 @@ export const PROJECTS = [
         color: "green-text-gradient",
       },
     ],
-    image: voicetutor,
+    /** Nodes of the data-flow diagram drawn on the card. */
+    architecture: ["Mic", "Speech-to-text", "Tutor API", "Spoken reply"],
+    metrics: ["Voice in, voice out", "Server-side session state"],
     source_code_link: "https://github.com/kaustubhduse/AI-Voice-Tutor-Backend",
     live_site_link: "https://ai-voice-tutor-frontend.vercel.app",
   },
@@ -407,7 +388,9 @@ export const PROJECTS = [
         color: "violet-text-gradient",
       },
     ],
-    image: loanengine,
+    /** Nodes of the data-flow diagram drawn on the card. */
+    architecture: ["Applications", "Rules engine", "Eligibility score", "Decision"],
+    metrics: ["Policy lives in data", "No redeploy to change rules"],
     source_code_link: "https://github.com/kaustubhduse/Loan-eligibility-engine",
     live_site_link: null,
   },

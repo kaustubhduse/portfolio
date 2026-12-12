@@ -9,6 +9,7 @@ import preview from "./preview.png";
 import aiService from "./services/ai.svg";
 import backendService from "./services/backend.svg";
 import cloudService from "./services/cloud.svg";
+import databaseService from "./services/database.svg";
 import distributedService from "./services/distributed.svg";
 import frontendService from "./services/frontend.svg";
 
@@ -25,18 +26,13 @@ import nextjs from "./tech/nextjs.svg";
 import nodejs from "./tech/nodejs.png";
 import postgresql from "./tech/postgresql.svg";
 import rabbitmq from "./tech/rabbitmq.svg";
-import reactjs from "./tech/reactjs.png";
+import reactjs from "./tech/reactjs.svg";
 import redis from "./tech/redis.svg";
 import socketio from "./tech/socketio.svg";
 import typescript from "./tech/typescript.png";
 
 import wiingy from "./company/wiingy.svg";
 
-import loanengine from "./projects/loanengine.svg";
-import medreport from "./projects/medreport.svg";
-import sapgraph from "./projects/sapgraph.svg";
-import sportsync from "./projects/sportsync.svg";
-import voicetutor from "./projects/voicetutor.svg";
 
 import github from "./socials/github.svg";
 import linkedin from "./socials/linkedin.svg";
@@ -49,6 +45,7 @@ export {
   aiService,
   backendService,
   cloudService,
+  databaseService,
   distributedService,
   frontendService,
   amazonwebservices,
@@ -69,11 +66,6 @@ export {
   socketio,
   typescript,
   wiingy,
-  loanengine,
-  medreport,
-  sapgraph,
-  sportsync,
-  voicetutor,
   github,
   linkedin,
 };

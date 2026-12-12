@@ -1,6 +1,14 @@
 import { Decal, Line, Preload, useTexture } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import * as THREE from "three";
 
 import {
@@ -45,20 +53,22 @@ type PlanetSpec = {
   phase: number;
   color: string;
   ring?: boolean;
+  /** One line, shown in the hover tooltip. */
+  blurb: string;
 };
 
 const PLANETS: PlanetSpec[] = [
-  { name: "TypeScript", icon: typescript, radius: 2.7, size: 0.34, speed: 0.250, phase: 0.4, color: "#3178c6" },
-  { name: "Node.js", icon: nodejs, radius: 3.6, size: 0.40, speed: 0.200, phase: 2.1, color: "#5fa04e" },
-  { name: "Express", icon: express, radius: 4.4, size: 0.30, speed: 0.168, phase: 4.0, color: "#9aa4b2" },
-  { name: "Redis", icon: redis, radius: 5.2, size: 0.38, speed: 0.143, phase: 0.9, color: "#ff4438" },
-  { name: "PostgreSQL", icon: postgresql, radius: 6.0, size: 0.42, speed: 0.124, phase: 3.3, color: "#4169e1" },
+  { name: "TypeScript", icon: typescript, radius: 2.7, size: 0.34, speed: 0.250, phase: 0.4, color: "#3178c6", blurb: "Typed end to end - what most of my services are written in." },
+  { name: "Node.js", icon: nodejs, radius: 3.6, size: 0.40, speed: 0.200, phase: 2.1, color: "#5fa04e", blurb: "The runtime behind every API and background worker I ship." },
+  { name: "Express", icon: express, radius: 4.4, size: 0.30, speed: 0.168, phase: 4.0, color: "#9aa4b2", blurb: "Routing, middleware and the HTTP edge of most services." },
+  { name: "Redis", icon: redis, radius: 5.2, size: 0.38, speed: 0.143, phase: 0.9, color: "#ff4438", blurb: "Caching, rate limits, streams and atomic Lua operations." },
+  { name: "PostgreSQL", icon: postgresql, radius: 6.0, size: 0.42, speed: 0.124, phase: 3.3, color: "#4169e1", blurb: "Relational store of record when the data has a shape." },
   /* asteroid belt sits at 6.6 - 7.3 */
-  { name: "MongoDB", icon: mongodb, radius: 7.9, size: 0.40, speed: 0.096, phase: 5.2, color: "#00ed64" },
-  { name: "RabbitMQ", icon: rabbitmq, radius: 8.7, size: 0.34, speed: 0.085, phase: 1.6, color: "#ff6600" },
-  { name: "Docker", icon: docker, radius: 9.6, size: 0.46, speed: 0.076, phase: 3.9, color: "#2496ed" },
-  { name: "Kubernetes", icon: kubernetes, radius: 10.5, size: 0.44, speed: 0.068, phase: 0.2, color: "#326ce5" },
-  { name: "AWS", icon: amazonwebservices, radius: 11.5, size: 0.42, speed: 0.060, phase: 2.7, color: "#ff9900", ring: true },
+  { name: "MongoDB", icon: mongodb, radius: 7.9, size: 0.40, speed: 0.096, phase: 5.2, color: "#00ed64", blurb: "Document store for schemas that are still moving." },
+  { name: "RabbitMQ", icon: rabbitmq, radius: 8.7, size: 0.34, speed: 0.085, phase: 1.6, color: "#ff6600", blurb: "Async messaging between services that must not block." },
+  { name: "Docker", icon: docker, radius: 9.6, size: 0.46, speed: 0.076, phase: 3.9, color: "#2496ed", blurb: "One image per service, identical from laptop to cluster." },
+  { name: "Kubernetes", icon: kubernetes, radius: 10.5, size: 0.44, speed: 0.068, phase: 0.2, color: "#326ce5", blurb: "Rollouts, scaling and self-healing on AWS EKS." },
+  { name: "AWS", icon: amazonwebservices, radius: 11.5, size: 0.42, speed: 0.060, phase: 2.7, color: "#ff9900", blurb: "EKS, networking and the cloud the whole system runs on.", ring: true },
 ];
 
 const PLANET_ICONS = PLANETS.map((p) => p.icon);
@@ -373,23 +383,59 @@ type PlanetProps = {
   texture: THREE.Texture;
   glowTexture: THREE.Texture;
   simple: boolean;
+  drag: React.RefObject<DragState>;
+  onHover: (spec: PlanetSpec, entering: boolean) => void;
 };
 
-const Planet = ({ spec, texture, glowTexture, simple }: PlanetProps) => {
+const Planet = ({
+  spec,
+  texture,
+  glowTexture,
+  simple,
+  drag,
+  onHover,
+}: PlanetProps) => {
   const orbitRef = useRef<THREE.Group>(null);
   const bodyRef = useRef<THREE.Mesh>(null);
   const { camera } = useThree();
 
-  useFrame(({ clock }) => {
-    const t = clock.getElapsedTime();
-    const angle = t * spec.speed + spec.phase;
+  /**
+   * The angle is accumulated rather than derived from the clock, because a
+   * clock-derived angle cannot be paused - letting go would snap the planet
+   * forward to wherever it "should" have been.
+   */
+  const angle = useRef(spec.phase);
+  const hovered = useRef(false);
+  const scale = useRef(1);
+
+  const setHovered = (next: boolean) => {
+    hovered.current = next;
+    onHover(spec, next);
+  };
+
+  useEffect(
+    () => () => {
+      if (hovered.current) onHover(spec, false);
+    },
+    [onHover, spec],
+  );
+
+  useFrame((_state, delta) => {
+    const step = Math.min(delta, 0.1);
+    const frozen = hovered.current && !drag.current.dragging;
+
+    if (!frozen) angle.current += step * spec.speed;
 
     if (orbitRef.current) {
       orbitRef.current.position.set(
-        Math.cos(angle) * spec.radius,
+        Math.cos(angle.current) * spec.radius,
         0,
-        Math.sin(angle) * spec.radius,
+        Math.sin(angle.current) * spec.radius,
       );
+
+      const target = frozen ? 1.2 : 1;
+      scale.current += (target - scale.current) * Math.min(step * 10, 1);
+      orbitRef.current.scale.setScalar(scale.current);
     }
 
     // Keep the logo facing the viewer wherever the planet is in its orbit.
@@ -398,7 +444,14 @@ const Planet = ({ spec, texture, glowTexture, simple }: PlanetProps) => {
 
   return (
     <group ref={orbitRef}>
-      <mesh ref={bodyRef}>
+      <mesh
+        ref={bodyRef}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          setHovered(true);
+        }}
+        onPointerOut={() => setHovered(false)}
+      >
         <sphereGeometry args={[spec.size, 32, 32]} />
         <meshStandardMaterial
           color={spec.color}
@@ -599,9 +652,10 @@ const useWindowPointer = () => {
 type SolarSystemProps = {
   simple: boolean;
   drag: React.RefObject<DragState>;
+  onHover: (spec: PlanetSpec, entering: boolean) => void;
 };
 
-const SolarSystem = ({ simple, drag }: SolarSystemProps) => {
+const SolarSystem = ({ simple, drag, onHover }: SolarSystemProps) => {
   const glowTexture = useGlowTexture();
   const textures = useTexture(PLANET_ICONS);
   const rootRef = useRef<THREE.Group>(null);
@@ -668,6 +722,8 @@ const SolarSystem = ({ simple, drag }: SolarSystemProps) => {
             texture={textures[i]}
             glowTexture={glowTexture}
             simple={simple}
+            drag={drag}
+            onHover={onHover}
           />
         ))}
 
@@ -692,6 +748,20 @@ const SolarSystemCanvas = () => {
   );
   const [contextLost, setContextLost] = useState(false);
   const [grabbing, setGrabbing] = useState(false);
+  const [hovered, setHovered] = useState<PlanetSpec | null>(null);
+
+  const tipRef = useRef<HTMLDivElement>(null);
+  /** Last cursor position, so a fresh tooltip is placed before it paints. */
+  const cursor = useRef({ x: 0, y: 0 });
+
+  // Stable identity: a new function each render would re-render all ten
+  // planets every time the pointer crossed one.
+  const handleHover = useCallback((spec: PlanetSpec, entering: boolean) => {
+    setHovered((prev) => {
+      if (entering) return spec;
+      return prev === spec ? null : prev;
+    });
+  }, []);
 
   const drag = useRef<DragState>({
     rotX: TILT,
@@ -761,8 +831,48 @@ const SolarSystemCanvas = () => {
     };
   }, [isMobile]);
 
+  /**
+   * The tooltip is moved by writing a transform directly, not by storing the
+   * cursor in state - a re-render per mousemove would stutter the canvas.
+   */
+  const placeTip = useCallback((x: number, y: number) => {
+    const el = tipRef.current;
+    if (!el) return;
+
+    const pad = 18;
+    const { offsetWidth: w, offsetHeight: h } = el;
+    const flipX = x + pad + w > window.innerWidth - 8;
+    const flipY = y + pad + h > window.innerHeight - 8;
+
+    el.style.transform = `translate3d(${flipX ? x - w - pad : x + pad}px, ${
+      flipY ? y - h - pad : y + pad
+    }px, 0)`;
+  }, []);
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      cursor.current = { x: e.clientX, y: e.clientY };
+      if (tipRef.current) placeTip(e.clientX, e.clientY);
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: true });
+    return () => window.removeEventListener("pointermove", onMove);
+  }, [placeTip]);
+
+  useEffect(() => {
+    const clear = () => setHovered(null);
+    window.addEventListener("scroll", clear, { passive: true });
+    return () => window.removeEventListener("scroll", clear);
+  }, []);
+
+  // Place it before first paint, or it flashes at the top-left corner.
+  useLayoutEffect(() => {
+    if (hovered) placeTip(cursor.current.x, cursor.current.y);
+  }, [hovered, placeTip]);
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (isMobile) return;
+    setHovered(null);
     drag.current.dragging = true;
     drag.current.velX = 0;
     drag.current.velY = 0;
@@ -808,17 +918,44 @@ const SolarSystemCanvas = () => {
           style={{
             background: "transparent",
             touchAction: "pan-y",
-            pointerEvents: "none",
+            pointerEvents: isMobile ? "none" : "auto",
           }}
         >
           <Suspense fallback={null}>
             <ambientLight intensity={0.5} />
             <hemisphereLight intensity={0.3} groundColor="#05030f" />
-            <SolarSystem simple={simple} drag={drag} />
+            <SolarSystem simple={simple} drag={drag} onHover={handleHover} />
           </Suspense>
 
           <Preload all />
         </Canvas>
+      )}
+
+      {/* Glassmorphism tooltip. Fixed + transform so it follows the cursor
+          without re-rendering, and pointer-events-none so it can never sit
+          between the cursor and the planet that opened it. */}
+      {hovered && !grabbing && (
+        <div
+          ref={tipRef}
+          role="tooltip"
+          className="pointer-events-none fixed left-0 top-0 z-30 w-60 rounded-xl border border-white/15 bg-[#0d0a1f]/75 p-3.5 shadow-[0_8px_30px_rgba(0,0,0,0.6)] backdrop-blur-md"
+        >
+          <div className="flex items-center gap-2">
+            <span
+              className="h-2.5 w-2.5 shrink-0 rounded-full"
+              style={{
+                backgroundColor: hovered.color,
+                boxShadow: `0 0 10px ${hovered.color}`,
+              }}
+            />
+            <p className="text-[14px] font-semibold text-white">
+              {hovered.name}
+            </p>
+          </div>
+          <p className="mt-1.5 text-[12px] leading-[18px] text-secondary">
+            {hovered.blurb}
+          </p>
+        </div>
       )}
     </div>
   );

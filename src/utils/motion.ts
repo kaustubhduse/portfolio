@@ -106,3 +106,27 @@ export const staggerContainer = (
     },
   };
 };
+
+/**
+ * A short, soft reveal. fadeIn travels 100px, which reads as a lurch on small
+ * elements like pills and list rows - this moves far enough to be noticed and
+ * no further.
+ */
+export const revealUp = (delay = 0, distance = 18): Variants => ({
+  hidden: { y: distance, opacity: 0 },
+  show: {
+    y: 0,
+    opacity: 1,
+    transition: { type: "tween", duration: 0.5, delay, ease: [0.22, 1, 0.36, 1] },
+  },
+});
+
+/** Scale-and-fade, for chips and badges that appear in a row. */
+export const popIn = (delay = 0): Variants => ({
+  hidden: { scale: 0.8, opacity: 0 },
+  show: {
+    scale: 1,
+    opacity: 1,
+    transition: { type: "spring", stiffness: 420, damping: 24, delay },
+  },
+});

@@ -24,11 +24,27 @@ const ServiceCard = ({ index, title, icon }: ServiceCardProps) => {
       className="w-full"
     >
       <motion.div
-        variants={fadeIn("right", "spring", 0.5 * index, 0.75)}
-        className="w-full green-pink-gradient p-[1px] rounded-[20px] shadow-card"
+        // 0.5s of stagger per card was fine for 4; with 6 the last one arrived
+        // nearly three seconds late, so the step is tighter and capped.
+        variants={fadeIn("right", "spring", Math.min(index * 0.15, 0.75), 0.75)}
+        className="group w-full green-pink-gradient p-[1px] rounded-[20px] shadow-card"
       >
-        <div className="bg-tertiary rounded-[20px] py-5 px-12 min-h-[280px] flex justify-evenly items-center flex-col">
-          <img src={icon} alt={title} className="w-16 h-16 object-contain" />
+        <div className="relative isolate overflow-hidden bg-tertiary rounded-[20px] py-5 px-8 min-h-[280px] flex justify-evenly items-center flex-col">
+          {/* Purple bloom, lit on hover. -z-10 keeps it under the icon and
+              label; pointer-events-none keeps it out of the hover test. */}
+          <span
+            aria-hidden
+            className="pointer-events-none absolute -z-10 left-1/2 top-1/2 h-[340px] w-[340px] -translate-x-1/2 -translate-y-1/2 rounded-full opacity-0 blur-[2px] transition-opacity duration-500 group-hover:opacity-100"
+            style={{
+              background:
+                "radial-gradient(circle, rgba(145,94,255,0.26) 0%, rgba(145,94,255,0.10) 42%, rgba(145,94,255,0) 70%)",
+            }}
+          />
+          <img
+            src={icon}
+            alt=""
+            className="w-16 h-16 object-contain transition-transform duration-300 group-hover:scale-110"
+          />
           <h3 className="text-white text-[20px] font-bold text-center">
             {title}
           </h3>
@@ -54,8 +70,9 @@ export const About = () => {
           variants={fadeIn(undefined, undefined, 0.1, 1)}
           className="empty-4 text-secondary text-[17px] max-w-3xl leading-[30px]"
         >
-          I'm a Backend Developer at Wiingy, with a Computer Science degree
-          from IIIT Vadodara. I work mostly in TypeScript and Node.js,
+          I'm a Backend Developer at Wiingy with 1+ years of industry
+          experience, and a Computer Science degree from IIIT Vadodara. I work
+          mostly in TypeScript and Node.js,
           building event-driven services, real-time APIs and the queueing,
           caching and scheduling layers that keep them fast under load — Redis,
           BullMQ, RabbitMQ, MySQL and PostgreSQL. I've shipped production systems

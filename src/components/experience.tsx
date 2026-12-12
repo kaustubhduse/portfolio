@@ -7,7 +7,7 @@ import {
 import { EXPERIENCES } from "../constants";
 import { SectionWrapper } from "../hoc";
 import { styles } from "../styles";
-import { textVariant } from "../utils/motion";
+import { fadeIn, textVariant } from "../utils/motion";
 
 import "react-vertical-timeline-component/style.min.css";
 
@@ -67,6 +67,15 @@ export const Experience = () => {
           <p className={styles.sectionSubText}>What I have done so far</p>
           <h2 className={styles.sectionHeadText}>Work Experience.</h2>
         </motion.div>
+
+        <motion.p
+          variants={fadeIn(undefined, undefined, 0.1, 1)}
+          className="mt-3 max-w-3xl text-[17px] leading-7.5 text-secondary"
+        >
+          1+ years of industry experience, all of it on production backends at
+          Wiingy — starting as an intern on the demo-allocation algorithm and
+          now owning event-driven services that thousands of users hit daily.
+        </motion.p>
 
         {/* Experience Card */}
         <div className="empty-20 flex flex-col">
