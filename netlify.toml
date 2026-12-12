@@ -1,0 +1,11 @@
+[build]
+  command = "pnpm build"
+  publish = "dist"
+
+[functions]
+  directory = "netlify/functions"
+
+# The template shipped a `build.ignore` rule that ran `git diff HEAD^ HEAD` to
+# skip docs-only deploys. On a repo whose history starts here, HEAD^ does not
+# exist on the first push, the command exits 0, and Netlify reads exit 0 as
+# "cancel this build". Builds are cheap at this size, so every push builds.

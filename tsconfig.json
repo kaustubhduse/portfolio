@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "es6",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "types": ["react", "vite/client", "node"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "preserve",
+    "incremental": true,
+
+    // node_modules holds two copies of @types/three (0.187.0 at the root and
+    // 0.185.4 under .pnpm for drei/fiber). Without this, a THREE.Vector3 built
+    // from one copy is not assignable to an R3F prop typed by the other.
+    // Type-checking only - Vite does not read these paths, so runtime
+    // resolution of "three" is untouched.
+    "paths": {
+      "three": ["./node_modules/@types/three"],
+      "three/*": ["./node_modules/@types/three/*"],
+    },
+  },
+  "include": ["**/*.ts", "**/*.tsx"],
+  "exclude": ["node_modules", "README.md"],
+}

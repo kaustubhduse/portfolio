@@ -1,0 +1,827 @@
+import { Decal, Line, Preload, useTexture } from "@react-three/drei";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import * as THREE from "three";
+
+import {
+  amazonwebservices,
+  docker,
+  express,
+  kubernetes,
+  mongodb,
+  nodejs,
+  postgresql,
+  rabbitmq,
+  redis,
+  typescript,
+} from "../../assets";
+import { useInView } from "../../hooks/use-in-view";
+
+/* -------------------------------------------------------------------------- */
+/*  System geometry                                                            */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The whole system is built in the XZ plane and then tilted back by TILT, so
+ * the orbits read as wide, shallow ellipses that span the viewport instead of
+ * a ball sitting in the middle of it. SYSTEM_POS drops the sun below the hero
+ * copy so no planet ever crosses the headline.
+ */
+const TILT = 0.3;
+const SYSTEM_POS: [number, number, number] = [0.6, -2.9, 0];
+
+const SUN_COLOR = "#915eff";
+
+type PlanetSpec = {
+  name: string;
+  icon: string;
+  /** Orbital radius in world units. */
+  radius: number;
+  /** Sphere radius. */
+  size: number;
+  /** Radians per second. */
+  speed: number;
+  /** Starting angle, so they never line up. */
+  phase: number;
+  color: string;
+  ring?: boolean;
+};
+
+const PLANETS: PlanetSpec[] = [
+  { name: "TypeScript", icon: typescript, radius: 2.7, size: 0.34, speed: 0.250, phase: 0.4, color: "#3178c6" },
+  { name: "Node.js", icon: nodejs, radius: 3.6, size: 0.40, speed: 0.200, phase: 2.1, color: "#5fa04e" },
+  { name: "Express", icon: express, radius: 4.4, size: 0.30, speed: 0.168, phase: 4.0, color: "#9aa4b2" },
+  { name: "Redis", icon: redis, radius: 5.2, size: 0.38, speed: 0.143, phase: 0.9, color: "#ff4438" },
+  { name: "PostgreSQL", icon: postgresql, radius: 6.0, size: 0.42, speed: 0.124, phase: 3.3, color: "#4169e1" },
+  /* asteroid belt sits at 6.6 - 7.3 */
+  { name: "MongoDB", icon: mongodb, radius: 7.9, size: 0.40, speed: 0.096, phase: 5.2, color: "#00ed64" },
+  { name: "RabbitMQ", icon: rabbitmq, radius: 8.7, size: 0.34, speed: 0.085, phase: 1.6, color: "#ff6600" },
+  { name: "Docker", icon: docker, radius: 9.6, size: 0.46, speed: 0.076, phase: 3.9, color: "#2496ed" },
+  { name: "Kubernetes", icon: kubernetes, radius: 10.5, size: 0.44, speed: 0.068, phase: 0.2, color: "#326ce5" },
+  { name: "AWS", icon: amazonwebservices, radius: 11.5, size: 0.42, speed: 0.060, phase: 2.7, color: "#ff9900", ring: true },
+];
+
+const PLANET_ICONS = PLANETS.map((p) => p.icon);
+
+/* -------------------------------------------------------------------------- */
+/*  Shared glow sprite                                                         */
+/* -------------------------------------------------------------------------- */
+
+const useGlowTexture = () =>
+  useMemo(() => {
+    const size = 128;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0.0, "rgba(255,255,255,1)");
+      g.addColorStop(0.2, "rgba(255,255,255,0.55)");
+      g.addColorStop(0.5, "rgba(255,255,255,0.14)");
+      g.addColorStop(1.0, "rgba(255,255,255,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+    }
+
+    return new THREE.CanvasTexture(canvas);
+  }, []);
+
+type GlowProps = {
+  texture: THREE.Texture;
+  color: string;
+  scale: number;
+  opacity?: number;
+  depthTest?: boolean;
+};
+
+const Glow = ({ texture, color, scale, opacity = 1, depthTest = true }: GlowProps) => (
+  <sprite scale={[scale, scale, scale]}>
+    <spriteMaterial
+      map={texture}
+      color={color}
+      transparent
+      opacity={opacity}
+      depthWrite={false}
+      depthTest={depthTest}
+      blending={THREE.AdditiveBlending}
+    />
+  </sprite>
+);
+
+/* -------------------------------------------------------------------------- */
+/*  Procedural star: simplex-noise plasma surface + wispy animated corona      */
+/* -------------------------------------------------------------------------- */
+
+const NOISE_GLSL = /* glsl */ `
+  // Simplex noise (Ashima Arts / Stefan Gustavson) - public domain
+  vec3 mod289(vec3 x){ return x - floor(x * (1.0/289.0)) * 289.0; }
+  vec4 mod289(vec4 x){ return x - floor(x * (1.0/289.0)) * 289.0; }
+  vec4 permute(vec4 x){ return mod289(((x*34.0)+1.0)*x); }
+  vec4 taylorInvSqrt(vec4 r){ return 1.79284291400159 - 0.85373472095314 * r; }
+
+  float snoise(vec3 v){
+    const vec2 C = vec2(1.0/6.0, 1.0/3.0);
+    const vec4 D = vec4(0.0, 0.5, 1.0, 2.0);
+    vec3 i  = floor(v + dot(v, C.yyy));
+    vec3 x0 = v - i + dot(i, C.xxx);
+    vec3 g = step(x0.yzx, x0.xyz);
+    vec3 l = 1.0 - g;
+    vec3 i1 = min(g.xyz, l.zxy);
+    vec3 i2 = max(g.xyz, l.zxy);
+    vec3 x1 = x0 - i1 + C.xxx;
+    vec3 x2 = x0 - i2 + C.yyy;
+    vec3 x3 = x0 - D.yyy;
+    i = mod289(i);
+    vec4 p = permute(permute(permute(
+               i.z + vec4(0.0, i1.z, i2.z, 1.0))
+             + i.y + vec4(0.0, i1.y, i2.y, 1.0))
+             + i.x + vec4(0.0, i1.x, i2.x, 1.0));
+    float n_ = 0.142857142857;
+    vec3 ns = n_ * D.wyz - D.xzx;
+    vec4 j = p - 49.0 * floor(p * ns.z * ns.z);
+    vec4 x_ = floor(j * ns.z);
+    vec4 y_ = floor(j - 7.0 * x_);
+    vec4 x = x_ * ns.x + ns.yyyy;
+    vec4 y = y_ * ns.x + ns.yyyy;
+    vec4 h = 1.0 - abs(x) - abs(y);
+    vec4 b0 = vec4(x.xy, y.xy);
+    vec4 b1 = vec4(x.zw, y.zw);
+    vec4 s0 = floor(b0)*2.0 + 1.0;
+    vec4 s1 = floor(b1)*2.0 + 1.0;
+    vec4 sh = -step(h, vec4(0.0));
+    vec4 a0 = b0.xzyw + s0.xzyw*sh.xxyy;
+    vec4 a1 = b1.xzyw + s1.xzyw*sh.zzww;
+    vec3 p0 = vec3(a0.xy, h.x);
+    vec3 p1 = vec3(a0.zw, h.y);
+    vec3 p2 = vec3(a1.xy, h.z);
+    vec3 p3 = vec3(a1.zw, h.w);
+    vec4 norm = taylorInvSqrt(vec4(dot(p0,p0), dot(p1,p1), dot(p2,p2), dot(p3,p3)));
+    p0 *= norm.x; p1 *= norm.y; p2 *= norm.z; p3 *= norm.w;
+    vec4 m = max(0.6 - vec4(dot(x0,x0), dot(x1,x1), dot(x2,x2), dot(x3,x3)), 0.0);
+    m = m * m;
+    return 42.0 * dot(m*m, vec4(dot(p0,x0), dot(p1,x1), dot(p2,x2), dot(p3,x3)));
+  }
+
+  float fbm(vec3 p){
+    float value = 0.0;
+    float amp = 0.5;
+    for (int i = 0; i < 5; i++) {
+      value += amp * snoise(p);
+      p *= 2.03;
+      amp *= 0.5;
+    }
+    return value;
+  }
+`;
+
+const STAR_VERT = /* glsl */ `
+  varying vec3 vPos;
+  varying vec3 vNormal;
+  varying vec3 vView;
+
+  void main() {
+    vPos = position;
+    vNormal = normalize(normalMatrix * normal);
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vView = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`;
+
+const STAR_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uDeep;
+  uniform vec3 uMid;
+  uniform vec3 uHot;
+  uniform vec3 uRim;
+
+  varying vec3 vPos;
+  varying vec3 vNormal;
+  varying vec3 vView;
+
+  ${NOISE_GLSL}
+
+  void main() {
+    vec3 p = normalize(vPos);
+    float t = uTime * 0.07;
+
+    // Two octave sets at different scales and drifts: slow convection cells
+    // under fast granulation, which is what keeps it from looking like a blob.
+    float cells = fbm(p * 2.1 + vec3(0.0, t, t * 0.4));
+    float gran  = fbm(p * 6.5 - vec3(t * 1.9, t * 0.6, 0.0));
+    float h = clamp((cells * 0.62 + gran * 0.38) * 0.5 + 0.5, 0.0, 1.0);
+
+    vec3 col = mix(uDeep, uMid, smoothstep(0.28, 0.56, h));
+    col = mix(col, uHot, smoothstep(0.58, 0.86, h));
+
+    // A few genuinely white-hot spots so there is a highlight to read.
+    col += vec3(1.0) * smoothstep(0.88, 0.97, h) * 0.5;
+
+    // Limb darkening, then a rim that burns back up at the silhouette.
+    float ndv = abs(dot(normalize(vNormal), normalize(vView)));
+    col *= mix(0.45, 1.1, pow(ndv, 0.55));
+    col += uRim * pow(1.0 - ndv, 3.0) * 1.5;
+
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+const CORONA_VERT = STAR_VERT;
+
+const CORONA_FRAG = /* glsl */ `
+  uniform float uTime;
+  uniform vec3 uColor;
+  uniform float uIntensity;
+
+  varying vec3 vPos;
+  varying vec3 vNormal;
+  varying vec3 vView;
+
+  ${NOISE_GLSL}
+
+  void main() {
+    vec3 p = normalize(vPos);
+    float wisp = fbm(p * 3.1 + vec3(0.0, uTime * 0.14, uTime * 0.05));
+    float rim = pow(1.0 - abs(dot(normalize(vNormal), normalize(vView))), 2.3);
+    float alpha = rim * (0.45 + 0.55 * (wisp * 0.5 + 0.5)) * uIntensity;
+    gl_FragColor = vec4(uColor, clamp(alpha, 0.0, 1.0));
+  }
+`;
+
+const Corona = ({ color, scale }: { color: string; scale: number }) => {
+  const matRef = useRef<THREE.ShaderMaterial>(null);
+
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(color) },
+      uIntensity: { value: 1.0 },
+    }),
+    [color],
+  );
+
+  useFrame(({ clock }) => {
+    if (matRef.current) matRef.current.uniforms.uTime.value = clock.getElapsedTime();
+  });
+
+  return (
+    <mesh scale={scale}>
+      <icosahedronGeometry args={[1, 5]} />
+      <shaderMaterial
+        ref={matRef}
+        vertexShader={CORONA_VERT}
+        fragmentShader={CORONA_FRAG}
+        uniforms={uniforms}
+        transparent
+        depthWrite={false}
+        blending={THREE.AdditiveBlending}
+        side={THREE.BackSide}
+      />
+    </mesh>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*  Sun                                                                        */
+/* -------------------------------------------------------------------------- */
+
+const Sun = ({ glowTexture, simple }: { glowTexture: THREE.Texture; simple: boolean }) => {
+  const bodyRef = useRef<THREE.Mesh>(null);
+  const matRef = useRef<THREE.ShaderMaterial>(null);
+
+  const uniforms = useMemo(
+    () => ({
+      uTime: { value: 0 },
+      uDeep: { value: new THREE.Color("#2a0a6b") },
+      uMid: { value: new THREE.Color("#7c3aed") },
+      uHot: { value: new THREE.Color("#ddc8ff") },
+      uRim: { value: new THREE.Color("#a78bfa") },
+    }),
+    [],
+  );
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    if (matRef.current) matRef.current.uniforms.uTime.value = t;
+    if (bodyRef.current) {
+      bodyRef.current.rotation.y = t * 0.06;
+      bodyRef.current.scale.setScalar(1 + Math.sin(t * 1.4) * 0.018);
+    }
+  });
+
+  return (
+    <group>
+      <mesh ref={bodyRef}>
+        <icosahedronGeometry args={[1.3, simple ? 4 : 6]} />
+        {simple ? (
+          <meshBasicMaterial color="#8b5cf6" />
+        ) : (
+          <shaderMaterial
+            ref={matRef}
+            vertexShader={STAR_VERT}
+            fragmentShader={STAR_FRAG}
+            uniforms={uniforms}
+          />
+        )}
+      </mesh>
+
+      {!simple && <Corona color="#a78bfa" scale={1.7} />}
+
+      {/* One restrained halo. Two stacked sprites is what blew the sun out. */}
+      <Glow texture={glowTexture} color={SUN_COLOR} scale={6.0} opacity={0.3} />
+
+      {/* decay 0 keeps inner and outer planets lit on the same curve */}
+      <pointLight color="#fff2ff" intensity={2.4} decay={0} />
+    </group>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*  Orbit path                                                                 */
+/* -------------------------------------------------------------------------- */
+
+const OrbitPath = ({ radius, color }: { radius: number; color: string }) => {
+  const points = useMemo(() => {
+    const segments = 160;
+    return Array.from({ length: segments + 1 }, (_, i) => {
+      const a = (i / segments) * Math.PI * 2;
+      return [Math.cos(a) * radius, 0, Math.sin(a) * radius] as [number, number, number];
+    });
+  }, [radius]);
+
+  return (
+    <Line
+      points={points}
+      color={color}
+      lineWidth={1}
+      transparent
+      opacity={0.17}
+      depthWrite={false}
+      blending={THREE.AdditiveBlending}
+    />
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*  Planet                                                                     */
+/* -------------------------------------------------------------------------- */
+
+type PlanetProps = {
+  spec: PlanetSpec;
+  texture: THREE.Texture;
+  glowTexture: THREE.Texture;
+  simple: boolean;
+};
+
+const Planet = ({ spec, texture, glowTexture, simple }: PlanetProps) => {
+  const orbitRef = useRef<THREE.Group>(null);
+  const bodyRef = useRef<THREE.Mesh>(null);
+  const { camera } = useThree();
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    const angle = t * spec.speed + spec.phase;
+
+    if (orbitRef.current) {
+      orbitRef.current.position.set(
+        Math.cos(angle) * spec.radius,
+        0,
+        Math.sin(angle) * spec.radius,
+      );
+    }
+
+    // Keep the logo facing the viewer wherever the planet is in its orbit.
+    if (bodyRef.current) bodyRef.current.lookAt(camera.position);
+  });
+
+  return (
+    <group ref={orbitRef}>
+      <mesh ref={bodyRef}>
+        <sphereGeometry args={[spec.size, 32, 32]} />
+        <meshStandardMaterial
+          color={spec.color}
+          emissive={spec.color}
+          emissiveIntensity={0.35}
+          roughness={0.55}
+          metalness={0.15}
+          polygonOffset
+          polygonOffsetFactor={-5}
+        />
+        <Decal
+          position={[0, 0, spec.size]}
+          rotation={[0, 0, 0]}
+          scale={spec.size * 1.5}
+          map={texture}
+        />
+      </mesh>
+
+      {/* Saturn-style ring for the outermost planet */}
+      {spec.ring && (
+        <mesh rotation={[Math.PI / 2.35, 0, 0.35]}>
+          <ringGeometry args={[spec.size * 1.5, spec.size * 2.4, 64]} />
+          <meshBasicMaterial
+            color={spec.color}
+            transparent
+            opacity={0.38}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+
+      {!simple && (
+        <Glow texture={glowTexture} color={spec.color} scale={spec.size * 5.5} opacity={0.3} />
+      )}
+    </group>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*  Asteroid belt                                                              */
+/* -------------------------------------------------------------------------- */
+
+const AsteroidBelt = ({ count = 440 }: { count?: number }) => {
+  const meshRef = useRef<THREE.InstancedMesh>(null);
+  const groupRef = useRef<THREE.Group>(null);
+
+  useEffect(() => {
+    const mesh = meshRef.current;
+    if (!mesh) return;
+
+    const dummy = new THREE.Object3D();
+
+    for (let i = 0; i < count; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = 6.6 + Math.random() * 0.7;
+
+      dummy.position.set(
+        Math.cos(angle) * radius,
+        (Math.random() - 0.5) * 0.22,
+        Math.sin(angle) * radius,
+      );
+      dummy.rotation.set(
+        Math.random() * Math.PI,
+        Math.random() * Math.PI,
+        Math.random() * Math.PI,
+      );
+      dummy.scale.setScalar(0.011 + Math.random() * 0.026);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [count]);
+
+  useFrame(({ clock }) => {
+    if (groupRef.current) groupRef.current.rotation.y = clock.getElapsedTime() * 0.045;
+  });
+
+  return (
+    <group ref={groupRef}>
+      <instancedMesh ref={meshRef} args={[undefined, undefined, count]}>
+        <tetrahedronGeometry args={[1, 0]} />
+        <meshStandardMaterial color="#8678ad" emissive="#3d3163" emissiveIntensity={0.25} roughness={0.95} flatShading />
+      </instancedMesh>
+    </group>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*  Comet — long ellipse, with a sampled tail                                 */
+/* -------------------------------------------------------------------------- */
+
+const TAIL_LENGTH = 14;
+
+const Comet = ({ glowTexture }: { glowTexture: THREE.Texture }) => {
+  const headRef = useRef<THREE.Group>(null);
+  const tailRefs = useRef<(THREE.Sprite | null)[]>([]);
+  const history = useRef<THREE.Vector3[]>(
+    Array.from({ length: TAIL_LENGTH }, () => new THREE.Vector3()),
+  );
+
+  useFrame(({ clock }) => {
+    const t = clock.getElapsedTime();
+    const angle = t * 0.075 + 1.2;
+
+    // Off-centre ellipse so it swings close to the sun then back out.
+    const x = Math.cos(angle) * 12.4 - 1.8;
+    const z = Math.sin(angle) * 4.6;
+
+    if (headRef.current) headRef.current.position.set(x, 0, z);
+
+    // Shift the history buffer and lay the tail along it.
+    for (let i = history.current.length - 1; i > 0; i--) {
+      history.current[i].copy(history.current[i - 1]);
+    }
+    history.current[0].set(x, 0, z);
+
+    tailRefs.current.forEach((sprite, i) => {
+      if (!sprite) return;
+      sprite.position.copy(history.current[i]);
+      const fade = 1 - i / TAIL_LENGTH;
+      sprite.scale.setScalar(0.78 * fade);
+      (sprite.material as THREE.SpriteMaterial).opacity = 0.6 * fade * fade;
+    });
+  });
+
+  return (
+    <group>
+      <group ref={headRef}>
+        <mesh>
+          <sphereGeometry args={[0.075, 10, 10]} />
+          <meshBasicMaterial color="#eaf6ff" toneMapped={false} />
+        </mesh>
+        <Glow texture={glowTexture} color="#9fe4ff" scale={1.1} opacity={0.75} />
+      </group>
+
+      {Array.from({ length: TAIL_LENGTH }, (_, i) => (
+        <sprite
+          key={`tail-${i}`}
+          ref={(el) => {
+            tailRefs.current[i] = el;
+          }}
+        >
+          <spriteMaterial
+            map={glowTexture}
+            color="#8fd8ff"
+            transparent
+            depthWrite={false}
+            blending={THREE.AdditiveBlending}
+          />
+        </sprite>
+      ))}
+    </group>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*  Pointer tracking + drag                                                    */
+/* -------------------------------------------------------------------------- */
+
+/** Orientation the user has dragged the system to, plus its spin-down. */
+export type DragState = {
+  rotX: number;
+  rotY: number;
+  velX: number;
+  velY: number;
+  dragging: boolean;
+};
+
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/**
+ * The canvas sits behind the hero copy with pointer-events disabled, so R3F's
+ * own pointer never updates. Listen on the window instead and normalise to
+ * -1..1 so the parallax still follows the cursor.
+ */
+const useWindowPointer = () => {
+  const pointer = useRef({ x: 0, y: 0 });
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      pointer.current.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.current.y = -((e.clientY / window.innerHeight) * 2 - 1);
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: true });
+    return () => window.removeEventListener("pointermove", onMove);
+  }, []);
+
+  return pointer;
+};
+
+/* -------------------------------------------------------------------------- */
+/*  The system                                                                 */
+/* -------------------------------------------------------------------------- */
+
+type SolarSystemProps = {
+  simple: boolean;
+  drag: React.RefObject<DragState>;
+};
+
+const SolarSystem = ({ simple, drag }: SolarSystemProps) => {
+  const glowTexture = useGlowTexture();
+  const textures = useTexture(PLANET_ICONS);
+  const rootRef = useRef<THREE.Group>(null);
+  const lean = useRef({ x: 0, y: 0 });
+  const pointer = useWindowPointer();
+
+  useEffect(() => () => glowTexture.dispose(), [glowTexture]);
+
+  useEffect(() => {
+    textures.forEach((texture) => {
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = 4;
+      texture.needsUpdate = true;
+    });
+  }, [textures]);
+
+  const planets = simple ? PLANETS.slice(0, 6) : PLANETS;
+
+  useFrame((_state, delta) => {
+    if (!rootRef.current) return;
+
+    const d = drag.current;
+    const step = Math.min(delta, 0.1);
+
+    if (!d.dragging) {
+      // Carry the throw, then settle back into a slow idle drift.
+      d.rotY += d.velY;
+      d.rotX += d.velX;
+      d.velY *= 0.935;
+      d.velX *= 0.935;
+      d.rotY += step * 0.035;
+    }
+
+    // Stop short of the poles so the system never flips inside out.
+    d.rotX = clamp(d.rotX, -0.45, 1.35);
+
+    // Gentle parallax on top, so it reacts before you even grab it.
+    const ease = 1 - Math.pow(0.004, step);
+    const leanTargetX = d.dragging ? 0 : pointer.current.x * 0.45;
+    const leanTargetY = d.dragging ? 0 : pointer.current.y * 0.22;
+    lean.current.x += (leanTargetX - lean.current.x) * ease;
+    lean.current.y += (leanTargetY - lean.current.y) * ease;
+
+    rootRef.current.rotation.y = d.rotY + lean.current.x;
+    rootRef.current.rotation.x = d.rotX - lean.current.y;
+  });
+
+  return (
+    <group
+      position={simple ? [0, -1.2, 0] : SYSTEM_POS}
+      scale={simple ? 0.47 : 1}
+    >
+      <group ref={rootRef}>
+        <Sun glowTexture={glowTexture} simple={simple} />
+
+        {planets.map((spec) => (
+          <OrbitPath key={`orbit-${spec.name}`} radius={spec.radius} color={spec.color} />
+        ))}
+
+        {planets.map((spec, i) => (
+          <Planet
+            key={spec.name}
+            spec={spec}
+            texture={textures[i]}
+            glowTexture={glowTexture}
+            simple={simple}
+          />
+        ))}
+
+        {!simple && <AsteroidBelt />}
+        {!simple && <Comet glowTexture={glowTexture} />}
+      </group>
+    </group>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*  Canvas                                                                     */
+/* -------------------------------------------------------------------------- */
+
+const SolarSystemCanvas = () => {
+  const { ref, isInView } = useInView({ initialVisible: true });
+  const [isMobile, setIsMobile] = useState(
+    () => window.matchMedia("(max-width: 767px)").matches,
+  );
+  const [reducedMotion, setReducedMotion] = useState(
+    () => window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  const [contextLost, setContextLost] = useState(false);
+  const [grabbing, setGrabbing] = useState(false);
+
+  const drag = useRef<DragState>({
+    rotX: TILT,
+    rotY: 0,
+    velX: 0,
+    velY: 0,
+    dragging: false,
+  });
+  const last = useRef({ x: 0, y: 0 });
+
+  useEffect(() => {
+    const mobileQuery = window.matchMedia("(max-width: 767px)");
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    const syncMobile = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    const syncMotion = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+
+    setIsMobile(mobileQuery.matches);
+    setReducedMotion(motionQuery.matches);
+
+    mobileQuery.addEventListener("change", syncMobile);
+    motionQuery.addEventListener("change", syncMotion);
+
+    return () => {
+      mobileQuery.removeEventListener("change", syncMobile);
+      motionQuery.removeEventListener("change", syncMotion);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isInView) setContextLost(false);
+  }, [isInView]);
+
+  // Drag to twist the system. Move/up live on the window so the gesture keeps
+  // working if the cursor leaves the canvas mid-throw.
+  useEffect(() => {
+    if (isMobile) return;
+
+    const onMove = (e: PointerEvent) => {
+      const d = drag.current;
+      if (!d.dragging) return;
+
+      const dx = (e.clientX - last.current.x) * 0.011;
+      const dy = (e.clientY - last.current.y) * 0.011;
+      last.current = { x: e.clientX, y: e.clientY };
+
+      d.rotY += dx;
+      d.rotX += dy;
+      d.velY = dx;
+      d.velX = dy;
+    };
+
+    const onUp = () => {
+      if (!drag.current.dragging) return;
+      drag.current.dragging = false;
+      setGrabbing(false);
+    };
+
+    window.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("pointerup", onUp, { passive: true });
+    window.addEventListener("pointercancel", onUp, { passive: true });
+
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [isMobile]);
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isMobile) return;
+    drag.current.dragging = true;
+    drag.current.velX = 0;
+    drag.current.velY = 0;
+    last.current = { x: e.clientX, y: e.clientY };
+    setGrabbing(true);
+  };
+
+  const simple = isMobile || reducedMotion;
+
+  return (
+    <div
+      className="hero-mesh-canvas absolute inset-0 z-0"
+      ref={ref}
+      onPointerDown={onPointerDown}
+      style={{
+        // Mobile keeps pointer events off so the page still scrolls by touch.
+        pointerEvents: isMobile ? "none" : "auto",
+        cursor: isMobile ? "default" : grabbing ? "grabbing" : "grab",
+        touchAction: "pan-y",
+      }}
+    >
+      {isInView && !contextLost && (
+        <Canvas
+          frameloop={reducedMotion ? "demand" : "always"}
+          dpr={isMobile ? 1 : [1, 2]}
+          camera={{ position: [0, 0, 28], fov: 26 }}
+          gl={{
+            alpha: true,
+            antialias: !isMobile,
+            powerPreference: isMobile ? "low-power" : "high-performance",
+          }}
+          onCreated={({ gl }) => {
+            gl.setClearColor(0x000000, 0);
+            gl.domElement.addEventListener(
+              "webglcontextlost",
+              (event) => {
+                event.preventDefault();
+                setContextLost(true);
+              },
+              { once: true },
+            );
+          }}
+          style={{
+            background: "transparent",
+            touchAction: "pan-y",
+            pointerEvents: "none",
+          }}
+        >
+          <Suspense fallback={null}>
+            <ambientLight intensity={0.5} />
+            <hemisphereLight intensity={0.3} groundColor="#05030f" />
+            <SolarSystem simple={simple} drag={drag} />
+          </Suspense>
+
+          <Preload all />
+        </Canvas>
+      )}
+    </div>
+  );
+};
+
+export default SolarSystemCanvas;
